@@ -1857,6 +1857,18 @@ impl App {
                 .into()
             };
             bar
+        } else if self.list_error.is_some() {
+            row![
+                dot(style::DANGER),
+                text("Hub is down").size(12).color(style::TEXT),
+                button(text("Retry").size(12))
+                    .padding([2, 8])
+                    .style(style::ghost)
+                    .on_press(Message::Refresh),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
         } else {
             match &self.notice {
                 Some(notice) => {

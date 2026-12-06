@@ -109,7 +109,8 @@ package() {
   _bin="\${CARGO_TARGET_DIR:-$ROOT/target}/release/sinkd-ui"
   install -Dm755 "\${_bin}" "\${pkgdir}/usr/bin/sinkd-ui"
   install -Dm644 "$ROOT/pkg/sinkd-ui.desktop" "\${pkgdir}/usr/share/applications/sinkd-ui.desktop"
-  install -Dm644 "$ROOT/pkg/sinkd-ui.svg" "\${pkgdir}/usr/share/icons/hicolor/scalable/apps/sinkd-ui.svg"
+  install -Dm644 "$ROOT/assets/icons/sinkd-black-icon.svg" "\${pkgdir}/usr/share/icons/hicolor/scalable/apps/sinkd-ui.svg"
+  install -Dm644 "$ROOT/assets/icons/sinkd-white-icon.svg" "\${pkgdir}/usr/share/icons/hicolor/scalable/apps/sinkd-ui-dark.svg"
   install -Dm644 "$ROOT/pkg/copyright" "\${pkgdir}/usr/share/licenses/\${pkgname}/copyright"
 }
 EOF

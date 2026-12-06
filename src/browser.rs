@@ -442,6 +442,7 @@ fn peek_list(app: &App, ready: bool) -> Element<'_, Message> {
 }
 
 fn toolbar(app: &App) -> Element<'_, Message> {
+    let brand = icon(Icon::Brand, 18.0, iced::Color::WHITE);
     let up = tip(
         pane::icon_button(
             Icon::Up,
@@ -514,7 +515,7 @@ fn toolbar(app: &App) -> Element<'_, Message> {
         tooltip::Position::Bottom,
     ));
     container(
-        row![up, container(breadcrumb_row(app)).width(Length::Fill).clip(true), right]
+        row![brand, up, container(breadcrumb_row(app)).width(Length::Fill).clip(true), right]
             .spacing(8)
             .align_y(Alignment::Center),
     )
@@ -526,10 +527,14 @@ fn toolbar(app: &App) -> Element<'_, Message> {
 
 pub fn settings_bar() -> Element<'static, Message> {
     container(
-        row![pane::simple_crumbs(vec![
-            ("hub".into(), Some(Message::Show(Page::Browse))),
-            ("Settings".into(), None),
-        ])]
+        row![
+            icon(Icon::Brand, 18.0, iced::Color::WHITE),
+            pane::simple_crumbs(vec![
+                ("hub".into(), Some(Message::Show(Page::Browse))),
+                ("Settings".into(), None),
+            ]),
+        ]
+        .spacing(8)
         .align_y(Alignment::Center),
     )
     .height(46)

@@ -199,7 +199,14 @@ where
         .lines()
         .rev()
         .find(|line| line.starts_with("sinkd:"))
-        .map(|line| line.trim_start_matches("sinkd:").trim().to_string())
+        .map(|line| {
+            let line = line.trim_start_matches("sinkd:").trim();
+            if line.contains("Unable to connect") {
+                "Hub is down".to_string()
+            } else {
+                line.to_string()
+            }
+        })
         .filter(|line| !line.is_empty())
         .unwrap_or_else(|| "sinkd failed".into()))
 }

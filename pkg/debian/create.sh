@@ -92,7 +92,8 @@ install -d \
 
 install "${BIN}" "${STAGE}/usr/bin/sinkd-ui"
 install -m 644 "${ROOT}/pkg/sinkd-ui.desktop" "${STAGE}/usr/share/applications/sinkd-ui.desktop"
-install -m 644 "${ROOT}/pkg/sinkd-ui.svg" "${STAGE}/usr/share/icons/hicolor/scalable/apps/sinkd-ui.svg"
+install -m 644 "${ROOT}/assets/icons/sinkd-black-icon.svg" "${STAGE}/usr/share/icons/hicolor/scalable/apps/sinkd-ui.svg"
+install -m 644 "${ROOT}/assets/icons/sinkd-white-icon.svg" "${STAGE}/usr/share/icons/hicolor/scalable/apps/sinkd-ui-dark.svg"
 install -m 644 "${ROOT}/pkg/copyright" "${STAGE}/usr/share/doc/sinkd-ui/copyright"
 
 cat >"${STAGE}/DEBIAN/control" <<EOF

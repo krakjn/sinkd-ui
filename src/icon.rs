@@ -6,7 +6,7 @@ use iced::Color;
 #[derive(Debug, Clone, Copy)]
 #[allow(dead_code)]
 pub enum Icon {
-    Back,
+    Brand,
     Chevron,
     ChevronDown,
     ChevronUp,
@@ -28,7 +28,7 @@ pub enum Icon {
 impl Icon {
     fn bytes(self) -> &'static [u8] {
         match self {
-            Icon::Back => include_bytes!("../assets/icons/arrow-left.svg"),
+            Icon::Brand => include_bytes!("../assets/icons/sinkd-white-icon.svg"),
             Icon::Chevron => include_bytes!("../assets/icons/chevron-right.svg"),
             Icon::ChevronDown => include_bytes!("../assets/icons/chevron-down.svg"),
             Icon::ChevronUp => include_bytes!("../assets/icons/chevron-up.svg"),
