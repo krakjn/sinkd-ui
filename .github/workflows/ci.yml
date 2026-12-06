@@ -1,0 +1,121 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debian:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: krakjn/bump@v9
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: libraries
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            dpkg-dev pkg-config \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcursor-dev libvulkan-dev
+
+      - name: package
+        run: bash pkg/debian/create.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}-deb
+          path: pkg/artifacts/*.deb
+          if-no-files-found: error
+
+  arch:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            bump: bump-linux-amd64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            bump: bump-linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: package
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/work" -w /work archlinux:base-devel bash -s <<EOS
+          set -euo pipefail
+          pacman -Syu --noconfirm rust pkgconf curl \
+            wayland wayland-protocols libxkbcommon libxkbcommon-x11 \
+            libx11 libxcursor vulkan-icd-loader
+          curl -fsSL -o /usr/local/bin/bump \
+            https://github.com/krakjn/bump/releases/download/v9.3.0/${{ matrix.bump }}
+          chmod +x /usr/local/bin/bump
+          useradd -m builder
+          chown -R builder:builder /work
+          runuser -u builder -- bash -lc 'cd /work && bash pkg/arch/create.sh'
+          EOS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}-arch
+          path: pkg/artifacts/*.pkg.tar.zst
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: build
+        run: |
+          set -euo pipefail
+          cargo build --release --locked
+          mkdir -p dist
+          tar -C target/release -czf dist/sinkd-ui-macos-arm64.tar.gz sinkd-ui
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-arm64
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [debian, arch, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --generate-notes -- *
