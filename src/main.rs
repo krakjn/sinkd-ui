@@ -91,6 +91,14 @@ pub(crate) struct ContextMenu {
     pub at: Point,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct Victim {
+    key: String,
+    rel: String,
+    pub name: String,
+    path: std::path::PathBuf,
+}
+
 struct Notice {
     text: String,
     error: bool,
@@ -124,8 +132,13 @@ struct App {
     menu: Option<ContextMenu>,
     crumb_menu: Option<Vec<(String, String)>>,
     marks: BTreeSet<(String, String)>,
+    /// Local paths moved to the trash or deleted. Hidden until the hub listing drops them.
+    gone: BTreeSet<(String, String)>,
     vim: bool,
     pending_g: bool,
+    /// After `l` enters a folder, select the first row once the listing arrives.
+    select_first: bool,
+    confirm: Option<Vec<Victim>>,
     cursor: Point,
     window: iced::Size,
     middle_view: (f32, f32),
@@ -197,6 +210,12 @@ enum Message {
     PhaseHint,
     ToggleCrumbMenu,
     DownloadNamed(String),
+    AskDelete,
+    AskDeleteRow(String),
+    CancelDelete,
+    DoTrash,
+    Purge,
+    DeleteDone(Result<(), String>, Vec<Victim>, bool),
     ParentClick(String),
     ParentListed(u64, Result<Vec<HubEntry>, String>),
     PreviewReady(u64, Result<preview::Loaded, String>),
@@ -245,8 +264,11 @@ impl App {
             menu: None,
             crumb_menu: None,
             marks: BTreeSet::new(),
+            gone: BTreeSet::new(),
             vim: config::load_vim(),
             pending_g: false,
+            select_first: false,
+            confirm: None,
             cursor: Point::new(200.0, 200.0),
             window: iced::Size::new(1320.0, 760.0),
             middle_view: (0.0, 400.0),
@@ -445,6 +467,45 @@ impl App {
             }
             Message::PeekOpen(name) => self.open_peek(name),
             Message::ParentClick(name) => self.parent_click(name),
+            Message::AskDelete => self.ask_delete(None),
+            Message::AskDeleteRow(name) => self.ask_delete(Some(name)),
+            Message::CancelDelete => {
+                self.confirm = None;
+                Task::none()
+            }
+            Message::DoTrash => self.run_delete(false),
+            Message::Purge => self.purge(),
+            Message::DeleteDone(result, victims, permanent) => {
+                match result {
+                    Ok(()) => {
+                        let count = victims.len();
+                        self.advance_after_delete(&victims);
+                        self.hide_deleted(&victims);
+                        for victim in &victims {
+                            self.marks.remove(&(victim.key.clone(), victim.rel.clone()));
+                        }
+                        self.note(
+                            if permanent {
+                                format!(
+                                    "Deleted {count} {}",
+                                    if count == 1 { "item" } else { "items" }
+                                )
+                            } else {
+                                format!(
+                                    "Moved {count} {} to the trash",
+                                    if count == 1 { "item" } else { "items" }
+                                )
+                            },
+                            false,
+                        );
+                        self.update(Message::Refresh)
+                    }
+                    Err(error) => {
+                        self.note(error, true);
+                        Task::none()
+                    }
+                }
+            }
             Message::Pointer(point) => {
                 self.cursor = point;
                 Task::none()
@@ -548,6 +609,9 @@ impl App {
                 self.parent_entries = Some(match result {
                     Ok(mut entries) => {
                         sort_entries(&mut entries, self.sort.0, self.sort.1);
+                        if let Some(key) = self.selected.clone() {
+                            self.without_gone(&mut entries, &key, parent(&self.dir).unwrap_or(""));
+                        }
                         entries
                     }
                     Err(_) => Vec::new(),
@@ -561,6 +625,20 @@ impl App {
                 self.peek = Some(match result {
                     Ok(mut entries) => {
                         sort_entries(&mut entries, self.sort.0, self.sort.1);
+                        let dir = if self.level == BrowseLevel::Hub {
+                            String::new()
+                        } else {
+                            self.peek_for
+                                .as_deref()
+                                .map(|name| preview::rel(&self.dir, name))
+                                .unwrap_or_default()
+                        };
+                        let key = if self.level == BrowseLevel::Hub {
+                            self.peek_for.clone().unwrap_or_default()
+                        } else {
+                            self.selected.clone().unwrap_or_default()
+                        };
+                        self.without_gone(&mut entries, &key, &dir);
                         entries
                     }
                     Err(error) => {
@@ -664,13 +742,18 @@ impl App {
                 let fetched = match result {
                     Ok(fetched) => fetched,
                     Err(error) => {
+                        self.select_first = false;
                         self.list_error = Some(error);
                         return Task::none();
                     }
                 };
                 self.list_error = None;
                 if let Some(anchors) = fetched.anchors {
+                    let keys: BTreeSet<_> = anchors.iter().map(|anchor| anchor.key.clone()).collect();
+                    self.gone.retain(|(key, rel)| !rel.is_empty() || keys.contains(key));
                     self.hub = anchors;
+                    self.hub
+                        .retain(|anchor| !self.gone.contains(&(anchor.key.clone(), String::new())));
                     let gone = self
                         .selected
                         .as_ref()
@@ -690,8 +773,17 @@ impl App {
                         }
                     }
                     self.head = Some(dir.head);
+                    let names: Vec<_> = dir.entries.iter().map(|entry| entry.name.clone()).collect();
+                    let here = self.dir.clone();
+                    if let Some(key) = self.selected.clone() {
+                        self.release_gone(&key, &here, &names);
+                    }
                     self.entries = dir.entries;
                     sort_entries(&mut self.entries, self.sort.0, self.sort.1);
+                    if let Some(key) = self.selected.clone() {
+                        let here = self.dir.clone();
+                        drop_hidden(&self.gone, &mut self.entries, &key, &here);
+                    }
                     let kept = self
                         .row
                         .as_ref()
@@ -699,6 +791,14 @@ impl App {
                     if !kept {
                         self.row = None;
                     }
+                    if self.select_first {
+                        self.select_first = false;
+                        if self.row.is_none() {
+                            self.row = self.entries.first().map(|entry| entry.name.clone());
+                        }
+                    }
+                } else {
+                    self.select_first = false;
                 }
                 let follow = if self.level == BrowseLevel::Hub {
                     Task::batch([self.load_hub_peek(), self.reveal(false)])
@@ -990,6 +1090,200 @@ impl App {
         )
     }
 
+    pub(crate) fn can_delete(&self) -> bool {
+        !self.victims().is_empty()
+    }
+
+    /// Right-click: an unmarked row deletes that row. A marked row deletes every local mark.
+    pub(crate) fn can_delete_row(&self, id: &str) -> bool {
+        let marked = if self.level == BrowseLevel::Hub {
+            self.marked_hub_anchor(id)
+        } else {
+            self.marked_entry(id)
+        };
+        if marked {
+            self.can_delete()
+        } else {
+            self.victim_one(id).is_some()
+        }
+    }
+
+    fn ask_delete(&mut self, only: Option<String>) -> Task<Message> {
+        let marked = only.as_ref().is_some_and(|id| {
+            if self.level == BrowseLevel::Hub {
+                self.marked_hub_anchor(id)
+            } else {
+                self.marked_entry(id)
+            }
+        });
+        let victims = if only.is_some() && !marked {
+            only.as_deref().and_then(|id| self.victim_one(id)).into_iter().collect()
+        } else {
+            self.victims()
+        };
+        self.menu = None;
+        self.crumb_menu = None;
+        if victims.is_empty() {
+            return Task::none();
+        }
+        self.confirm = Some(victims);
+        Task::none()
+    }
+
+    fn purge(&mut self) -> Task<Message> {
+        let victims = self.confirm.take().unwrap_or_else(|| self.victims());
+        self.menu = None;
+        self.remove_victims(victims, true)
+    }
+
+    fn run_delete(&mut self, permanent: bool) -> Task<Message> {
+        let Some(victims) = self.confirm.take() else {
+            return Task::none();
+        };
+        self.remove_victims(victims, permanent)
+    }
+
+    fn remove_victims(&mut self, victims: Vec<Victim>, permanent: bool) -> Task<Message> {
+        if victims.is_empty() {
+            return Task::none();
+        }
+        Task::perform(
+            async move {
+                let result = if permanent {
+                    purge_paths(&victims)
+                } else {
+                    trash_paths(&victims)
+                };
+                (result, victims, permanent)
+            },
+            |(result, victims, permanent)| Message::DeleteDone(result, victims, permanent),
+        )
+    }
+
+    fn victims(&self) -> Vec<Victim> {
+        if !self.marks.is_empty() {
+            return self
+                .marks
+                .iter()
+                .filter_map(|(key, rel)| self.victim_at(key, rel))
+                .collect();
+        }
+        self.row.as_deref().and_then(|id| self.victim_one(id)).into_iter().collect()
+    }
+
+    fn victim_one(&self, id: &str) -> Option<Victim> {
+        if self.level == BrowseLevel::Hub {
+            let anchor = self.hub.iter().find(|anchor| anchor.key == id)?;
+            return self.victim_at(&anchor.key, "");
+        }
+        let key = self.selected.as_deref()?;
+        self.victim_at(key, &preview::rel(&self.dir, id))
+    }
+
+    fn victim_at(&self, key: &str, rel: &str) -> Option<Victim> {
+        let anchor = self.hub.iter().find(|anchor| anchor.key == key)?;
+        let path = if rel.is_empty() {
+            std::path::PathBuf::from(&anchor.path)
+        } else {
+            std::path::Path::new(&anchor.path).join(rel)
+        };
+        if !path.exists() {
+            return None;
+        }
+        let name = if rel.is_empty() {
+            base_name(&anchor.path).to_string()
+        } else {
+            base_name(rel).to_string()
+        };
+        Some(Victim {
+            key: key.to_string(),
+            rel: rel.to_string(),
+            name,
+            path,
+        })
+    }
+
+    fn hide_deleted(&mut self, victims: &[Victim]) {
+        for victim in victims {
+            self.gone.insert((victim.key.clone(), victim.rel.clone()));
+        }
+        if let Some(key) = self.selected.clone() {
+            drop_hidden(&self.gone, &mut self.entries, &key, &self.dir);
+            let parent_dir = parent(&self.dir).unwrap_or("").to_string();
+            if let Some(entries) = &mut self.parent_entries {
+                drop_hidden(&self.gone, entries, &key, &parent_dir);
+            }
+        }
+        let peek_key = if self.level == BrowseLevel::Hub {
+            self.peek_for.clone().unwrap_or_default()
+        } else {
+            self.selected.clone().unwrap_or_default()
+        };
+        let peek_dir = if self.level == BrowseLevel::Hub {
+            String::new()
+        } else {
+            self.peek_for
+                .as_deref()
+                .map(|name| preview::rel(&self.dir, name))
+                .unwrap_or_default()
+        };
+        if let Some(entries) = &mut self.peek {
+            drop_hidden(&self.gone, entries, &peek_key, &peek_dir);
+        }
+        self.hub
+            .retain(|anchor| !self.gone.contains(&(anchor.key.clone(), String::new())));
+    }
+
+    fn without_gone(&self, entries: &mut Vec<HubEntry>, key: &str, dir: &str) {
+        drop_hidden(&self.gone, entries, key, dir);
+    }
+
+    /// Drop a hidden path once the hub listing no longer contains it, so a later copy can show up.
+    fn release_gone(&mut self, key: &str, dir: &str, names: &[String]) {
+        let present: BTreeSet<String> = names.iter().map(|name| preview::rel(dir, name)).collect();
+        self.gone.retain(|(gone_key, rel)| {
+            if gone_key != key || rel.is_empty() || parent(rel).unwrap_or("") != dir {
+                return true;
+            }
+            present.contains(rel)
+        });
+    }
+
+    fn advance_after_delete(&mut self, victims: &[Victim]) {
+        let doomed: BTreeSet<_> = victims
+            .iter()
+            .map(|victim| (victim.key.clone(), victim.rel.clone()))
+            .collect();
+        let ids: Vec<String> = if self.level == BrowseLevel::Hub {
+            self.hub.iter().map(|anchor| anchor.key.clone()).collect()
+        } else {
+            self.entries.iter().map(|entry| entry.name.clone()).collect()
+        };
+        let mark = |id: &str| -> (String, String) {
+            if self.level == BrowseLevel::Hub {
+                (id.to_string(), String::new())
+            } else {
+                (
+                    self.selected.clone().unwrap_or_default(),
+                    preview::rel(&self.dir, id),
+                )
+            }
+        };
+        let Some(current) = self.row.clone() else {
+            return;
+        };
+        if !doomed.contains(&mark(&current)) {
+            return;
+        }
+        let at = ids.iter().position(|id| id == &current).unwrap_or(0);
+        self.row = ids
+            .iter()
+            .skip(at + 1)
+            .chain(ids.iter().take(at).rev())
+            .find(|id| !doomed.contains(&mark(id)))
+            .cloned();
+    }
+
     fn note(&mut self, text: impl Into<String>, error: bool) {
         self.notice = Some(Notice {
             text: text.into(),
@@ -1037,7 +1331,8 @@ impl App {
                         return Task::none();
                     }
                     "G" => return self.vim_jump(false),
-                    "d" | "y" | "x" | "p" => return self.update(Message::PhaseHint),
+                    "d" => return self.ask_delete(None),
+                    "y" | "x" | "p" => return self.update(Message::PhaseHint),
                     _ => self.pending_g = false,
                 }
             }
@@ -1052,6 +1347,10 @@ impl App {
                 Task::none()
             }
             (Key::Named(Named::Escape), Page::Browse) => {
+                if self.confirm.is_some() {
+                    self.confirm = None;
+                    return Task::none();
+                }
                 if !self.marks.is_empty() {
                     return self.update(Message::ClearMarks);
                 }
@@ -1068,6 +1367,8 @@ impl App {
                 self.page = Page::Browse;
                 Task::none()
             }
+            (Key::Named(Named::Delete), Page::Browse) if modifiers.shift() => self.update(Message::Purge),
+            (Key::Named(Named::Delete), Page::Browse) => self.ask_delete(None),
             (Key::Named(Named::Space), Page::Browse) if self.vim => self.update(Message::Mark),
             (Key::Character("d"), _) if command => self.start_download(),
             (Key::Character("s"), Page::Settings) if command => self.save(),
@@ -1157,6 +1458,10 @@ impl App {
             let Some(anchor) = self.hub.iter().find(|a| a.key == key) else {
                 return Task::none();
             };
+            if self.loading {
+                return Task::none();
+            }
+            self.select_first = true;
             return self.update(Message::Pick(
                 anchor.key.clone(),
                 anchor.path.clone(),
@@ -1169,6 +1474,10 @@ impl App {
             return Task::none();
         };
         if entry.dir {
+            if self.loading {
+                return Task::none();
+            }
+            self.select_first = true;
             self.browse(Message::Enter(entry.name))
         } else {
             self.update(Message::Open(entry.name))
@@ -1631,4 +1940,32 @@ fn fetch(anchors: bool, key: Option<String>, dir: String) -> Result<Fetched, Str
         }
     };
     Ok(Fetched { anchors, dir })
+}
+
+fn drop_hidden(
+    gone: &BTreeSet<(String, String)>,
+    entries: &mut Vec<HubEntry>,
+    key: &str,
+    dir: &str,
+) {
+    entries.retain(|entry| !gone.contains(&(key.to_string(), preview::rel(dir, &entry.name))));
+}
+
+fn trash_paths(victims: &[Victim]) -> Result<(), String> {
+    for victim in victims {
+        trash::delete(&victim.path).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn purge_paths(victims: &[Victim]) -> Result<(), String> {
+    for victim in victims {
+        let meta = std::fs::symlink_metadata(&victim.path).map_err(|error| error.to_string())?;
+        if meta.file_type().is_symlink() || meta.is_file() {
+            std::fs::remove_file(&victim.path).map_err(|error| error.to_string())?;
+        } else {
+            std::fs::remove_dir_all(&victim.path).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
 }

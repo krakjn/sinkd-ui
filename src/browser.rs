@@ -40,6 +40,9 @@ pub fn page(app: &App) -> Element<'_, Message> {
     if app.crumb_menu.is_some() || app.menu.is_some() {
         layers.push(overlay(app));
     }
+    if app.confirm.is_some() {
+        layers.push(confirm_card(app));
+    }
     iced::widget::Stack::with_children(layers).into()
 }
 
@@ -478,8 +481,12 @@ fn toolbar(app: &App) -> Element<'_, Message> {
         ));
     }
     right = right.push(tip(
-        pane::label_button(Icon::Trash, "Delete", None),
-        "Coming soon",
+        pane::label_button(
+            Icon::Trash,
+            "Delete",
+            app.can_delete().then_some(Message::AskDelete),
+        ),
+        "Move to the trash",
         tooltip::Position::Bottom,
     ));
     right = right.push(container(rule::vertical(1).style(style::divider)).height(pane::TOOL));
@@ -670,7 +677,13 @@ fn context_card<'a>(app: &'a App, name: &str, at: Point) -> Element<'a, Message>
         Some(Message::Refresh),
     ));
     col = col.push(rule::horizontal(1).style(style::divider));
-    col = col.push(pane::menu_item(Icon::Trash, "Delete", "", None));
+    col = col.push(pane::menu_item(
+        Icon::Trash,
+        "Delete",
+        "Del",
+        app.can_delete_row(&name)
+            .then(|| Message::AskDeleteRow(name.to_string())),
+    ));
     let at = clamp_menu(at, app.window);
     positioned(at, 220.0, col.into())
 }
@@ -695,6 +708,62 @@ fn clamp_menu(at: Point, window: iced::Size) -> Point {
         at.x.min((window.width - width - 8.0).max(8.0)).max(8.0),
         at.y.min((window.height - height - 8.0).max(8.0)).max(8.0),
     )
+}
+
+fn confirm_card(app: &App) -> Element<'_, Message> {
+    let Some(victims) = &app.confirm else {
+        return Space::new().into();
+    };
+    let count = victims.len();
+    let title = if count == 1 {
+        format!("Move {} to the trash?", victims[0].name)
+    } else {
+        format!("Move {count} items to the trash?")
+    };
+    let mut names = column![].spacing(2);
+    for victim in victims.iter().take(4) {
+        names = names.push(text(&victim.name).size(13).color(style::MUTED));
+    }
+    if count > 4 {
+        names = names.push(
+            text(format!("and {} more", count - 4))
+                .size(12)
+                .color(style::FAINT),
+        );
+    }
+    let card = mouse_area(
+        container(
+            column![
+                text(title).size(15).font(style::BOLD),
+                names,
+                row![
+                    button(text("Cancel").size(13))
+                        .padding([6, 14])
+                        .style(style::ghost)
+                        .on_press(Message::CancelDelete),
+                    button(text("Trash").size(13))
+                        .padding([6, 14])
+                        .style(style::primary)
+                        .on_press(Message::DoTrash),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12),
+        )
+        .padding(16)
+        .width(340)
+        .style(style::tip),
+    )
+    .on_press(Message::AskDelete);
+    mouse_area(
+        container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center),
+    )
+    .on_press(Message::CancelDelete)
+    .into()
 }
 
 pub fn daemon_control(app: &App) -> Element<'_, Message> {

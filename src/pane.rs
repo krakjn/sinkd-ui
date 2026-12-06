@@ -238,11 +238,12 @@ pub fn label_button<'a>(
 ) -> Element<'a, Message> {
     button(
         row![icon(glyph, 14.0, style::TEXT), text(label).size(TEXT)]
-            .spacing(6)
+            .spacing(8)
+            .height(Length::Fill)
             .align_y(Alignment::Center),
     )
     .height(TOOL)
-    .padding([0, 10])
+    .padding([0, 12])
     .style(style::ghost)
     .on_press_maybe(message)
     .into()
