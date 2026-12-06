@@ -1321,7 +1321,7 @@ impl App {
                         }
                         return self.browse(Message::Up);
                     }
-                    "l" => return self.vim_open(),
+                    "l" => return self.vim_right(),
                     "g" => {
                         if self.pending_g {
                             self.pending_g = false;
@@ -1400,7 +1400,8 @@ impl App {
                     Task::batch([self.load_preview(), self.reveal(false)])
                 }
             }
-            (Key::Named(Named::Enter), Page::Browse) => self.vim_open(),
+            (Key::Named(Named::Enter), Page::Browse) if self.vim => self.open_selected(),
+            (Key::Named(Named::Enter), Page::Browse) => self.activate(),
             _ => Task::none(),
         }
     }
@@ -1450,7 +1451,8 @@ impl App {
         Task::batch([self.load_preview(), self.reveal(false)])
     }
 
-    fn vim_open(&mut self) -> Task<Message> {
+    /// `l` moves into a folder. A file is already as far right as the columns go.
+    fn vim_right(&mut self) -> Task<Message> {
         if self.level == BrowseLevel::Hub {
             let Some(key) = self.row.clone() else {
                 return Task::none();
@@ -1462,10 +1464,7 @@ impl App {
                 return Task::none();
             }
             self.select_first = true;
-            return self.update(Message::Pick(
-                anchor.key.clone(),
-                anchor.path.clone(),
-            ));
+            return self.update(Message::Pick(anchor.key.clone(), anchor.path.clone()));
         }
         let Some(name) = self.row.clone() else {
             return Task::none();
@@ -1473,14 +1472,51 @@ impl App {
         let Some(entry) = self.entries.iter().find(|e| e.name == name).cloned() else {
             return Task::none();
         };
-        if entry.dir {
-            if self.loading {
+        if !entry.dir || self.loading {
+            return Task::none();
+        }
+        self.select_first = true;
+        self.browse(Message::Enter(entry.name))
+    }
+
+    /// Enter opens the local file or folder. It does not move the columns.
+    fn open_selected(&mut self) -> Task<Message> {
+        if self.level == BrowseLevel::Hub {
+            let Some(key) = self.row.clone() else {
                 return Task::none();
+            };
+            let Some(path) = self
+                .hub
+                .iter()
+                .find(|anchor| anchor.key == key)
+                .map(|anchor| anchor.path.clone())
+            else {
+                return Task::none();
+            };
+            if std::path::Path::new(&path).exists() {
+                return open(path);
             }
-            self.select_first = true;
-            self.browse(Message::Enter(entry.name))
+            self.note(format!("{path} is not on this machine"), true);
+            return Task::none();
+        }
+        let Some(name) = self.row.clone() else {
+            return Task::none();
+        };
+        self.update(Message::Open(name))
+    }
+
+    /// Without vim keys, Enter still walks into a folder and opens a file.
+    fn activate(&mut self) -> Task<Message> {
+        let into_folder = self.level == BrowseLevel::Hub
+            || self
+                .row
+                .as_ref()
+                .and_then(|name| self.entries.iter().find(|entry| &entry.name == name))
+                .is_some_and(|entry| entry.dir);
+        if into_folder {
+            self.vim_right()
         } else {
-            self.update(Message::Open(entry.name))
+            self.open_selected()
         }
     }
 
@@ -1848,7 +1884,7 @@ impl App {
                 None => {
                     let mut hint = match self.page {
                         Page::Browse if self.vim => {
-                            "h/l parent/open  ·  j/k move  ·  Space marks  ·  Esc clears marks"
+                            "h/l parent/browse  ·  Enter opens  ·  j/k move  ·  Space marks  ·  Esc clears marks"
                         }
                         Page::Browse => {
                             "Double-click a folder to open it  ·  Backspace goes up  ·  F5 refreshes"

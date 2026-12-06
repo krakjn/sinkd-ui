@@ -99,7 +99,7 @@ fn daemon(app: &App) -> Element<'_, Message> {
 fn keyboard(app: &App) -> Element<'_, Message> {
     section(
         "Keyboard",
-        "Optional vim-style navigation in the file browser: h j k l, gg and G, Space to mark. Esc clears marks.",
+        "Optional vim-style navigation: h and l move between columns, Enter opens the file, j and k move, gg and G jump, Space marks. Esc clears marks.",
         row![
             text(if app.vim {
                 "Vim navigation on"
