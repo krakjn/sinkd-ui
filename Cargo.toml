@@ -1,0 +1,20 @@
+[package]
+name = "sinkd-ui"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Desktop controller for the sinkd client"
+publish = false
+
+[dependencies]
+iced = { version = "0.14", features = ["smol", "svg", "image", "markdown", "advanced"] }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+syntect = "5"
+toml = "0.9"
+two-face = "0.4"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
