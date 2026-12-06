@@ -51,9 +51,11 @@ jobs:
           - os: ubuntu-24.04
             platform: linux-x86_64
             bump: bump-linux-amd64
+            image: archlinux:base-devel
           - os: ubuntu-24.04-arm
             platform: linux-arm64
             bump: bump-linux-arm64
+            image: menci/archlinuxarm:base-devel
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -61,7 +63,7 @@ jobs:
       - name: package
         run: |
           set -euo pipefail
-          docker run --rm -v "$PWD:/work" -w /work archlinux:base-devel bash -s <<EOS
+          docker run --rm -v "$PWD:/work" -w /work ${{ matrix.image }} bash -s <<EOS
           set -euo pipefail
           pacman -Syu --noconfirm rust pkgconf curl \
             wayland wayland-protocols libxkbcommon libxkbcommon-x11 \
