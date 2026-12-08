@@ -73,6 +73,11 @@ jobs:
           set -euo pipefail
           docker run --rm -i -v "$PWD:/work" -w /work ${{ matrix.image }} bash -s <<'EOS'
           set -euo pipefail
+          if grep -q '^#DisableSandbox' /etc/pacman.conf; then
+            sed -i 's/^#DisableSandbox/DisableSandbox/' /etc/pacman.conf
+          elif ! grep -q '^DisableSandbox' /etc/pacman.conf; then
+            sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+          fi
           pacman -Syu --noconfirm rust pkgconf curl \
             wayland wayland-protocols libxkbcommon libxkbcommon-x11 \
             libx11 libxcursor vulkan-icd-loader
