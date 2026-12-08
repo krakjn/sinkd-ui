@@ -26,6 +26,8 @@ esac
 
 OUT="${ROOT}/pkg/artifacts"
 mkdir -p "${OUT}"
+# makepkg otherwise leaves the archive in its temp dir, which is not the mount.
+export PKGDEST="${OUT}"
 
 TARGET_DIR="${CARGO_TARGET_DIR:-${ROOT}/target}"
 BIN="${SINKD_UI_BIN:-${TARGET_DIR}/release/sinkd-ui}"
@@ -117,11 +119,13 @@ EOF
 
 (
   cd "${WORKDIR}"
-  makepkg -fs --cleanbuild --noconfirm
+  PKGDEST="${OUT}" makepkg -fs --cleanbuild --noconfirm
 )
 
 shopt -s nullglob
-for f in "${WORKDIR}"/*.pkg.tar.zst; do
-  mv -f "${f}" "${OUT}/"
-  echo "Wrote ${OUT}/$(basename "${f}")"
-done
+found=("${OUT}"/*.pkg.tar.zst)
+if [[ ${#found[@]} -eq 0 ]]; then
+  echo "makepkg wrote no package into ${OUT}" >&2
+  exit 1
+fi
+printf 'Wrote %s\n' "${found[@]}"
