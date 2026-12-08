@@ -71,7 +71,7 @@ jobs:
         if: matrix.pkg_type == 'pacman'
         run: |
           set -euo pipefail
-          docker run --rm -v "$PWD:/work" -w /work ${{ matrix.image }} bash -s <<EOS
+          docker run --rm -i -v "$PWD:/work" -w /work ${{ matrix.image }} bash -s <<'EOS'
           set -euo pipefail
           pacman -Syu --noconfirm rust pkgconf curl \
             wayland wayland-protocols libxkbcommon libxkbcommon-x11 \
