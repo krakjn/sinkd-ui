@@ -28,11 +28,6 @@ jobs:
           - os: ubuntu-26.04-arm
             pkg_type: debian
             platform: linux-arm64
-          - os: ubuntu-26.04-arm
-            pkg_type: pacman
-            platform: linux-arm64
-            image: menci/archlinuxarm:base-devel
-            bump: bump-linux-arm64
 
           - os: macos-latest
             pkg_type: macos
