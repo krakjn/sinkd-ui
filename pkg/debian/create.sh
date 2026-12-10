@@ -17,7 +17,7 @@ if ! command -v bump >/dev/null 2>&1; then
   exit 1
 fi
 
-VERSION=$(bump print ../bump.toml)
+VERSION=$(bump print "${ROOT}/bump.toml")
 
 DEB_ARCH=$(dpkg --print-architecture)
 case "${DEB_ARCH}" in
