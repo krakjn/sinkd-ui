@@ -17,7 +17,7 @@ if ! command -v makepkg >/dev/null 2>&1; then
   exit 1
 fi
 
-VERSION=$(bump print)
+VERSION=$(bump print ../bump.toml)
 
 case "$(uname -m)" in
   x86_64|aarch64) ;;
